@@ -1,0 +1,96 @@
+{
+  "$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion":"1.0.0.0",
+  "parameters":{
+    "location":{"type":"string","defaultValue":"westeurope"},
+    "functionAppName":{"type":"string"},
+    "cosmosAccountName":{"type":"string"},
+    "resourceTags":{"type":"object","defaultValue":{"project":"cv-visitor-counter"}}
+  },
+  "variables":{
+    "appInsightsName":"ai-${functionAppName}",
+    "functionStorageName":"stfunc${uniqueString(resourceGroup().id)}",
+    "cosmosDatabaseName":"cvdb",
+    "cosmosTableName":"visitors"
+  },
+  "resources":[
+    {
+      "type":"Microsoft.Storage/storageAccounts",
+      "apiVersion":"2023-01-01",
+      "name":"[variables('functionStorageName')]",
+      "location":"[parameters('location')]",
+      "kind":"StorageV2",
+      "sku":{"name":"Standard_LRS"},
+      "tags":"[parameters('resourceTags')]",
+      "properties":{ "minimumTlsVersion":"TLS1_2" }
+    },
+    {
+      "type":"Microsoft.Insights/components",
+      "apiVersion":"2020-02-02",
+      "name":"[variables('appInsightsName')]",
+      "location":"[parameters('location')]",
+      "kind":"web",
+      "tags":"[parameters('resourceTags')]",
+      "properties":{"Application_Type":"web"}
+    },
+    {
+      "type":"Microsoft.DocumentDB/databaseAccounts",
+      "apiVersion":"2024-02-15",
+      "name":"[parameters('cosmosAccountName')]",
+      "location":"[parameters('location')]",
+      "kind":"GlobalDocumentDB",
+      "tags":"[parameters('resourceTags')]",
+      "properties":{
+        "locations":[{"locationName":"[parameters('location')]", "failoverPriority":0}],
+        "capabilities":[{"name":"EnableTable"}],
+        "databaseAccountOfferType":"Standard",
+        "disableKeyBasedMetadataWriteAccess": false
+      }
+    },
+    {
+      "type":"Microsoft.DocumentDB/databaseAccounts/apis/databases/tables",
+      "apiVersion":"2024-02-15",
+      "name":"[format('{0}/table/{1}/{2}', parameters('cosmosAccountName'), variables('cosmosDatabaseName'), variables('cosmosTableName'))]"
+    },
+    {
+      "type":"Microsoft.Web/serverfarms",
+      "apiVersion":"2023-12-01",
+      "name":"plan-consumption",
+      "location":"[parameters('location')]",
+      "sku":{"name":"Y1","tier":"Dynamic"}
+    },
+    {
+      "type":"Microsoft.Web/sites",
+      "apiVersion":"2023-12-01",
+      "name":"[parameters('functionAppName')]",
+      "location":"[parameters('location')]",
+      "kind":"functionapp",
+      "dependsOn":[
+        "[resourceId('Microsoft.Web/serverfarms','plan-consumption')]",
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('functionStorageName'))]",
+        "[resourceId('Microsoft.Insights/components', variables('appInsightsName'))]",
+        "[resourceId('Microsoft.DocumentDB/databaseAccounts', parameters('cosmosAccountName'))]"
+      ],
+      "properties":{
+        "serverFarmId":"[resourceId('Microsoft.Web/serverfarms','plan-consumption')]",
+        "siteConfig":{
+          "appSettings":[
+            {"name":"AzureWebJobsStorage","value":"[concat('DefaultEndpointsProtocol=https;AccountName=', variables('functionStorageName'), ';AccountKey=', listKeys(resourceId('Microsoft.Storage/storageAccounts', variables('functionStorageName')), '2023-01-01').keys[0].value, ';EndpointSuffix=core.windows.net')]"},
+            {"name":"FUNCTIONS_WORKER_RUNTIME","value":"python"},
+            {"name":"FUNCTIONS_EXTENSION_VERSION","value":"~4"},
+            {"name":"WEBSITE_RUN_FROM_PACKAGE","value":"1"},
+            {"name":"APPINSIGHTS_INSTRUMENTATIONKEY","value":"[reference(resourceId('microsoft.insights/components/', variables('appInsightsName')), '2020-02-02').InstrumentationKey]"},
+            {"name":"COSMOS_TABLE_CONN","value":"[listKeys(resourceId('Microsoft.DocumentDB/databaseAccounts', parameters('cosmosAccountName')), '2024-02-15').primaryMasterKey]"},
+            {"name":"COSMOS_TABLE_ENDPOINT","value":"[reference(resourceId('Microsoft.DocumentDB/databaseAccounts', parameters('cosmosAccountName')), '2024-02-15').documentEndpoint]"},
+            {"name":"COSMOS_TABLE_DB","value":"[variables('cosmosDatabaseName')]"},
+            {"name":"COSMOS_TABLE_NAME","value":"[variables('cosmosTableName')]"},
+            {"name":"AzureWebJobsFeatureFlags","value":"EnableWorkerIndexing"}
+          ]
+        }
+      }
+    }
+  ],
+  "outputs":{
+    "functionDefaultHostname":{"type":"string","value":"[reference(resourceId('Microsoft.Web/sites', parameters('functionAppName'))).defaultHostName]"}
+  }
+}

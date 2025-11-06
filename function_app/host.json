@@ -1,0 +1,36 @@
+import json
+import logging
+import os
+import azure.functions as func
+from azure.data.tables import TableServiceClient, UpdateMode
+from azure.core.exceptions import ResourceNotFoundError
+
+app = func.FunctionApp()
+
+PARTITION_KEY = "counter"
+ROW_KEY = "resume"
+
+def _get_table_client():
+    endpoint = os.environ["COSMOS_TABLE_ENDPOINT"]
+    key = os.environ["COSMOS_TABLE_CONN"]
+    table_name = os.environ["COSMOS_TABLE_NAME"]
+    svc = TableServiceClient(endpoint=endpoint, credential=key)
+    return svc.get_table_client(table_name=table_name)
+
+@app.function_name(name="VisitorCounter")
+@app.route(route="visitors", auth_level=func.AuthLevel.ANONYMOUS)
+def main(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info("VisitorCounter triggered")
+    table = _get_table_client()
+
+    try:
+        entity = table.get_entity(partition_key=PARTITION_KEY, row_key=ROW_KEY)
+        count = int(entity.get("count", 0)) + 1
+        entity["count"] = count
+        table.update_entity(mode=UpdateMode.REPLACE, entity=entity)
+    except ResourceNotFoundError:
+        count = 1
+        table.create_entity({"PartitionKey": PARTITION_KEY, "RowKey": ROW_KEY, "count": count})
+
+    body = {"count": count}
+    return func.HttpResponse(json.dumps(body), status_code=200, mimetype="application/json")
